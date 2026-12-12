@@ -3,10 +3,15 @@
 No instala ganchos globales: solo consulta cada 15 ms el estado de las teclas
 (GetAsyncKeyState), igual que un juego. Si el boton izquierdo esta apretado y
 el cursor ya se movio (un arrastre) y se toca Shift, Ctrl o Alt, avisa.
+
+Solo cuenta un arrastre de ARCHIVOS (arrastrar y soltar de Windows, OLE): en ese caso
+Windows le da el mouse a su ventana de arrastre "CLIPBRDWNDCLASS". Un arrastre dentro de un
+programa (mover un objeto con Shift en Illustrator, duplicar con Alt) no la usa y Gajo no se mete.
 """
 from __future__ import annotations
 
 import ctypes
+from ctypes import wintypes
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QCursor
@@ -20,6 +25,26 @@ SM_SWAPBUTTON = 23
 
 def _down(vk: int) -> bool:
     return bool(_user32.GetAsyncKeyState(vk) & 0x8000)
+
+
+class _GUITHREADINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD), ("hwndActive", wintypes.HWND),
+                ("hwndFocus", wintypes.HWND), ("hwndCapture", wintypes.HWND), ("hwndMenuOwner", wintypes.HWND),
+                ("hwndMoveSize", wintypes.HWND), ("hwndCaret", wintypes.HWND), ("rcCaret", wintypes.RECT)]
+
+
+def _class_name(hwnd) -> str:
+    buf = ctypes.create_unicode_buffer(64)
+    _user32.GetClassNameW(hwnd, buf, 64)
+    return buf.value
+
+
+def file_drag_active() -> bool:
+    """True si hay un arrastre de archivos de Windows en curso (OLE DoDragDrop)."""
+    info = _GUITHREADINFO(cbSize=ctypes.sizeof(_GUITHREADINFO))
+    if not _user32.GetGUIThreadInfo(0, ctypes.byref(info)) or not info.hwndCapture:
+        return False
+    return _class_name(info.hwndCapture) == "CLIPBRDWNDCLASS"
 
 
 class KeyWatcher(QObject):
@@ -53,7 +78,7 @@ class KeyWatcher(QObject):
 
         for mode, vk in self.keys.items():
             now = _down(vk)
-            if now and not self.prev[vk] and self.dragging:
+            if now and not self.prev[vk] and self.dragging and file_drag_active():
                 self.summon.emit(mode)
             self.prev[vk] = now
 
